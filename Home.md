@@ -22,7 +22,15 @@ public function handle($request, Closure $next)
 ```
 
 **Setup:**
-Register the middleware in `app/Http/Kernel.php`.
+Register the middleware in `bootstrap/app.php`:
+
+```php
+->withMiddleware(function (Middleware $middleware): void {
+    $middleware->web(append: [
+        \App\Http\Middleware\SecurityHeaders::class,
+    ]);
+})
+```
 
 ***
 
@@ -97,14 +105,22 @@ if (config('app.env') === 'production') {
 
 ***
 
-### 6. Content Security Policy (CSP) Nonce Directive
+### 6. Content Security Policy (CSP) Nonce Generation and Directive
 **Purpose:**
 Helps mitigate XSS attacks by allowing only scripts with a valid nonce to execute.
 
 **Implementation:**
-A Blade directive is registered in `AppServiceProvider.php`:
+A secure nonce is generated for every request and made available to all views and middleware in `AppServiceProvider.php`:
 
 ```php
+// CSP Nonce generation
+view()->composer('*', function ($view) {
+    $nonce = bin2hex(random_bytes(16));
+    $view->with('cspNonce', $nonce);
+    request()->attributes->set('cspNonce', $nonce);
+});
+
+// Nonce directive for CSP
 Blade::directive('nonce', function () {
     return '<?php echo "nonce=\"" . ($cspNonce ?? "") . "\""; ?>';
 });
