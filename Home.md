@@ -12,10 +12,11 @@ Create a middleware in `SecurityHeaders.php`:
 ```php
 public function handle($request, Closure $next)
 {
-    $response = $next($request);
-    $response->headers->set('X-Frame-Options', 'DENY');
     $response->headers->set('X-Content-Type-Options', 'nosniff');
-    $response->headers->set('Referrer-Policy', 'no-referrer');
+    $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
+    $response->headers->set('X-XSS-Protection', '1; mode=block');
+    $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
+    $response->headers->set('Content-Security-Policy', $this->buildCspPolicy($nonce));
     // Add more headers as needed
     return $response;
 }
@@ -105,23 +106,50 @@ if (config('app.env') === 'production') {
 
 ***
 
-### 6. Content Security Policy (CSP) Nonce Generation and Directive
+### 6. Content Security Policy (CSP) Nonces
 **Purpose:**
 Helps mitigate XSS attacks by allowing only scripts with a valid nonce to execute.
 
 **Implementation:**
-A secure nonce is generated for every request and made available to all views and middleware in `AppServiceProvider.php`:
+A secure nonce is generated for every request and made available to all views in `SecurityHeaders.php`:
 
 ```php
-// CSP Nonce generation
-view()->composer('*', function ($view) {
-    $nonce = bin2hex(random_bytes(16));
-    $view->with('cspNonce', $nonce);
-    request()->attributes->set('cspNonce', $nonce);
-});
+// Generate a nonce at the start of the request
+$nonce = bin2hex(random_bytes(16));
+$request->attributes->set('cspNonce', $nonce);
 
-// Nonce directive for CSP
-Blade::directive('nonce', function () {
-    return '<?php echo "nonce=\"" . ($cspNonce ?? "") . "\""; ?>';
-});
+// Share the nonce with all views
+view()->share('cspNonce', $nonce);
 ```
+
+Nonces are used to securely allow inline <script> (and optionally <style>) tags to run when a strict Content Security Policy (CSP) is enabled.
+
+Example in `resources/views/layouts/app.blade.php`:
+
+```php
+<script nonce="{{ $cspNonce }}">
+document.addEventListener('DOMContentLoaded', function() {
+    [
+        'login-notification',
+        'post-created-notification',
+        'post-updated-notification',
+        'post-deleted-notification',
+        'post-not-found-notification',
+        'account-deleted-notification',
+        'email-verified-notification',
+        'password-updated-notification',
+    ].forEach(function(id) {
+        const notification = document.getElementById(id);
+        if (notification) {
+            setTimeout(function() {
+                notification.classList.remove('show');
+                setTimeout(function() {
+                    notification.remove();
+                }, 150);
+            }, 3000);
+        }
+    });
+});
+</script>
+```
+
